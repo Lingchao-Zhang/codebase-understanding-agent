@@ -87,3 +87,15 @@ export const generateProjectId = async (projectRoot: string) => {
     .digest("hex");
 }
 
+export const generateFileContentHash = async (fileAbsolutePath: string) => {
+  const fileContent = await fs.readFile(fileAbsolutePath)
+  const fileContentHash = crypto.createHash("sha256")
+                                .update(fileContent)
+                                .digest("hex")
+
+  return fileContentHash
+}
+
+export const calculateTimeDifferenceInDays = (start: number, end: number) =>{
+  return (end - start) / (1000 * 60 * 60 * 24)
+}

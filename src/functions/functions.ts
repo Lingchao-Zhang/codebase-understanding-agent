@@ -1,7 +1,7 @@
 import fs from "node:fs/promises"
 import path from "node:path"
-import { investigationPlanStatus, InvestigationStateType, investigationSummaryType, investigationTaskType, updateInfoType } from "../utils/utilTypes"
-import { createToolError, mergeRanges } from "../utils/utilsFunctions"
+import { findingStatus, investigationPlanStatus, InvestigationStateType, investigationTaskType, updateInfoType } from "../utils/utilTypes"
+import { createToolError, fileExists, mergeRanges } from "../utils/utilsFunctions"
 
 // define the type of file tree node
 type fileTreeNode = {
@@ -106,50 +106,61 @@ export const fileToolsCreator = (projectRoot: string) => {
             currentDepth: number
         ) => {
             // read all files and directories under the absoluteDirPath
-            const items = await fs.readdir(absoluteDirPath, { withFileTypes: true })
+            try {
+                const items = await fs.readdir(absoluteDirPath, { withFileTypes: true })
 
-            // sort the item lists first to make the output clear
-            items.sort((a,b) => {
-                // sort by type first: dirctories come before files
-                if(a.isDirectory() !== b.isDirectory()){
-                    return a.isDirectory() ? -1 : 1
-                }
-
-                // sort alphabetically 
-                return a.name.localeCompare(b.name)
-            })
-            
-            // record all item nodes under a directory
-            let readDirectoryResults: fileTreeNode[] = []
-
-            for(const item of items){
-                // skip the directories that includes huge unwanted files like node_modules
-                if(item.name === "node_modules" || item.name === "public" || item.name === ".git" || item.isSymbolicLink())
-                    continue 
-                // absolute path passed to recursive call
-                const absoluteItemPath = path.join(absoluteDirPath, item.name)
-                // relative path recorded in the node
-                const relativeItemPath = path.join(relativeDirPath, item.name)
-                if(item.isDirectory()){
-                    const directoryNode: fileTreeNode = {
-                        name: item.name,
-                        type: "directory",
-                        path: relativeItemPath
+                // sort the item lists first to make the output clear
+                items.sort((a,b) => {
+                    // sort by type first: dirctories come before files
+                    if(a.isDirectory() !== b.isDirectory()){
+                        return a.isDirectory() ? -1 : 1
                     }
-                    // if current depth doesn't reach the allowed depth limitation, continue exploring
-                    if(currentDepth < depth){
-                        directoryNode.children = await readDirectory(absoluteItemPath, relativeItemPath, currentDepth + 1)
+
+                    // sort alphabetically 
+                    return a.name.localeCompare(b.name)
+                })
+                
+                // record all item nodes under a directory
+                let readDirectoryResults: fileTreeNode[] = []
+
+                for(const item of items){
+                    // skip the directories that includes huge unwanted files like node_modules
+                    if(item.name === "node_modules" || item.name === "public" || item.name === ".git" || item.isSymbolicLink())
+                        continue 
+                    // absolute path passed to recursive call
+                    const absoluteItemPath = path.join(absoluteDirPath, item.name)
+                    // relative path recorded in the node
+                    const relativeItemPath = path.join(relativeDirPath, item.name)
+                    if(item.isDirectory()){
+                        const directoryNode: fileTreeNode = {
+                            name: item.name,
+                            type: "directory",
+                            path: relativeItemPath
+                        }
+                        // if current depth doesn't reach the allowed depth limitation, continue exploring
+                        if(currentDepth < depth){
+                            directoryNode.children = await readDirectory(absoluteItemPath, relativeItemPath, currentDepth + 1)
+                        }
+                        readDirectoryResults.push(directoryNode)
+                    } else if(item.isFile()){
+                        readDirectoryResults.push({
+                            name: item.name,
+                            type: "file",
+                            path: relativeItemPath
+                        })
                     }
-                    readDirectoryResults.push(directoryNode)
-                } else if(item.isFile()){
-                    readDirectoryResults.push({
-                        name: item.name,
-                        type: "file",
-                        path: relativeItemPath
-                    })
                 }
-            }
-            return readDirectoryResults
+                return readDirectoryResults
+
+            } catch (error) {
+                    if ((error as NodeJS.ErrnoException).code === "EACCES") {
+                            createToolError(
+                            "DIRECTORY_ACCESS_DENIED",
+                            `Access denied to directory: ${absoluteDirPath}`,
+                            "Please check the directory permissions."
+                        );
+                    }
+                }
         }
         
         const fullPath = projectPathResolver(projectRoot, relativePath)
@@ -174,6 +185,16 @@ export const fileToolsCreator = (projectRoot: string) => {
         const fullPath = projectPathResolver(projectRoot, relativePath)
         
         if(typeof fullPath === "string"){
+            // handle deleted files: if the file doesn't exist, return a specific error message to LLMs
+            const isExisted = await fileExists(fullPath)
+            if(!isExisted){
+                return createToolError(
+                    "FILE_NOT_FOUND",
+                    `The specified file does not exist: ${relativePath}`,
+                    "Check whether the file path is correct and points to an existing file within the project."
+                )
+            }
+
             // Ensure only read file
             const stat = await fs.stat(fullPath)
             
@@ -280,52 +301,62 @@ export const fileToolsCreator = (projectRoot: string) => {
             if(totalMatchedNumber >= MAX_CODE_SNIPPET_RESULTS)
                 return
 
-            const items = await fs.readdir(directoryPath, { withFileTypes: true })
+            try {
+                 const items = await fs.readdir(directoryPath, { withFileTypes: true })
 
-            for(const item of items){
-                if(totalMatchedNumber >= MAX_CODE_SNIPPET_RESULTS)
-                    break
+                for(const item of items){
+                    if(totalMatchedNumber >= MAX_CODE_SNIPPET_RESULTS)
+                        break
 
-                const itemPath = path.join(directoryPath, item.name)
+                    const itemPath = path.join(directoryPath, item.name)
 
-                // if item is a directory
-                if(item.isDirectory()){
-                    // skip the directories that includes huge unwanted files like node_modules
-                    if(item.name === "node_modules" || item.name === "public" || item.name === ".git" || item.isSymbolicLink())
-                        continue
-                    await searchDirectory(itemPath)
-                } else{
-                    try{
-                        const fileContent = await fs.readFile(itemPath, "utf8")
+                    // if item is a directory
+                    if(item.isDirectory()){
+                        // skip the directories that includes huge unwanted files like node_modules
+                        if(item.name === "node_modules" || item.name === "public" || item.name === ".git" || item.isSymbolicLink())
+                            continue
+                        await searchDirectory(itemPath)
+                    } else{
+                        try{
+                            const fileContent = await fs.readFile(itemPath, "utf8")
 
-                        // split file content in a string array: [linecode1, linecode2, ...]
-                        const fileContentArray = fileContent.split(/\r?\n/)
-                        // check whether the file contains the content that user queried
-                        for (let i = 0; i < fileContentArray.length; i++){
-                            if(totalMatchedNumber >= MAX_CODE_SNIPPET_RESULTS)
-                                break
-                            
-                            const fileContentLine = fileContentArray[i]
-                            if(fileContentLine.includes(query)){
-                                if(matchCodeSnippets.length < actualMaxResult){
-                                    const relativePath = path.relative(projectRoot, itemPath)
-                                    const matchCodeSnippet = generateCodeSnippet(fileContentArray, i, contextLineNumber)
-                                    matchCodeSnippets.push({
-                                        relativePath,
-                                        lineNumber: i + 1,
-                                        snippet: matchCodeSnippet 
-                                    })
+                            // split file content in a string array: [linecode1, linecode2, ...]
+                            const fileContentArray = fileContent.split(/\r?\n/)
+                            // check whether the file contains the content that user queried
+                            for (let i = 0; i < fileContentArray.length; i++){
+                                if(totalMatchedNumber >= MAX_CODE_SNIPPET_RESULTS)
+                                    break
+                                
+                                const fileContentLine = fileContentArray[i]
+                                if(fileContentLine.includes(query)){
+                                    if(matchCodeSnippets.length < actualMaxResult){
+                                        const relativePath = path.relative(projectRoot, itemPath)
+                                        const matchCodeSnippet = generateCodeSnippet(fileContentArray, i, contextLineNumber)
+                                        matchCodeSnippets.push({
+                                            relativePath,
+                                            lineNumber: i + 1,
+                                            snippet: matchCodeSnippet 
+                                        })
+                                    }
+                                    totalMatchedNumber++
                                 }
-                                totalMatchedNumber++
                             }
+                        } catch {
+                            // ignore binary or unreadable files
                         }
-                    } catch {
-                        // ignore binary or unreadable files
                     }
                 }
-            }
 
-            
+                } catch (error) {
+                    if ((error as NodeJS.ErrnoException).code === "EACCES") {
+                            createToolError(
+                            "DIRECTORY_ACCESS_DENIED",
+                            `Access denied to directory: ${directoryPath}`,
+                            "Please check the directory permissions."
+                        );
+                    }
+                }
+           
         }
 
         // handle the issue: claude may pass a file path accidently
@@ -399,7 +430,8 @@ export const updateInvestigationState = (investigationState: InvestigationStateT
                     fullFileRead: existingInspectedInfo ? 
                     (existingInspectedInfo.fullFileRead || updateInfo.inspectedInfo.fullFileRead)
                     :
-                    updateInfo.inspectedInfo.fullFileRead
+                    updateInfo.inspectedInfo.fullFileRead,
+                    fileFingerPrint: updateInfo.inspectedInfo.fileFingerPrint
                 })
                 break
             }
@@ -409,7 +441,8 @@ export const updateInvestigationState = (investigationState: InvestigationStateT
                 description: updateInfo.description, 
                 relativePath: updateInfo.relativePath, 
                 startLine: updateInfo.startLine, 
-                endLine: updateInfo.endLine
+                endLine: updateInfo.endLine,
+                status: updateInfo.status
             })
             break
 
@@ -423,6 +456,16 @@ export const updateInvestigationState = (investigationState: InvestigationStateT
 
         case "plan":
             investigationState.investigationPlan = updateInfo.plan
+            break
+
+        case "inspectedFilesUpdate":
+            investigationState.inspectedFiles = new Map(updateInfo.inspectedFiles)
+            break
+        case "findingsStatusUpdate":
+            investigationState.findings = updateInfo.updateFindings
+            break
+        case "summaryStatusUpdate":
+            investigationState.investigationSummary = updateInfo.summary
             break
     }
     // console.log("[INVESTIGATION STATE]", {
@@ -447,7 +490,8 @@ export const recordFinding = (
     description: string,
     relativePath: string,
     startLine: number,
-    endLine: number
+    endLine: number,
+    status: findingStatus
 ) => {
 
     // finding info validation check
@@ -470,7 +514,8 @@ export const recordFinding = (
                 description,
                 relativePath,
                 startLine,
-                endLine
+                endLine,
+                status
             }
     updateInvestigationState(investigationState, findingUpdate)
     return {
@@ -485,7 +530,8 @@ export const recordSummary = (
     objective: string,
     executionFlow: string[],
     openQuestions: string[],
-    assumptions: string[]
+    assumptions: string[],
+    status: findingStatus
 ) => {
     const previousSummary = investigationState.investigationSummary
     // summary info validation check
@@ -514,7 +560,8 @@ export const recordSummary = (
             objective,
             executionFlow,
             openQuestions,
-            assumptions 
+            assumptions,
+            status 
         }
     }
 

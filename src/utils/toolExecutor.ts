@@ -18,9 +18,9 @@ export const executeTools = (projectRoot: string, investigationState: Investigat
             case "get_project_structure": 
                 return getProjectStructure(toolInput.depth)
             case "record_finding":
-                return recordFinding(investigationState, toolInput.description, toolInput.relativePath, toolInput.startLine, toolInput.endLine)
+                return recordFinding(investigationState, toolInput.description, toolInput.relativePath, toolInput.startLine, toolInput.endLine, toolInput.status)
             case "record_summary":
-                return recordSummary(investigationState, toolInput.objective, toolInput.executionFlow, toolInput.openQuestions, toolInput.assumptions)
+                return recordSummary(investigationState, toolInput.objective, toolInput.executionFlow, toolInput.openQuestions, toolInput.assumptions, toolInput.status)
             case "update_investigation_plan":
                 return updateInvestigationPlan(investigationState, toolInput.objective, toolInput.tasks, toolInput.status)
             default:

@@ -7,13 +7,18 @@ export type LineRange = {
 export type inspectedFilesType = {
     inspectedRanges: LineRange[];
     fullFileRead: boolean;
+    fileFingerPrint: fileFingerPrintType;
 }
+
+export type findingStatus = "valid" | "stale" | "unverified"
 
 export type findingType = {
     description: string;
     relativePath: string; 
     startLine: number;
     endLine: number;
+    status: findingStatus;
+    invalidatedDate?: number;
 }
 
 export type investigationSummaryType = {
@@ -27,6 +32,10 @@ export type investigationSummaryType = {
     openQuestions: string[];
 
     assumptions: string[];
+
+    status: findingStatus;
+
+    invalidatedDate?: number;
 }
 
 type investigationTaskStatus = "pending" | "in_progess" | "completed" | "blocked"
@@ -45,6 +54,11 @@ export type investigationPlanType = {
     status: investigationPlanStatus;
 }
 
+export type fileFingerPrintType = {
+    mtimeMs: number;
+    size: number;
+    fileContentHash: string;
+}
 /*
 define an type investigationStateType to record the details of inspected files & search queries,
 findings and intermediate summary
@@ -72,7 +86,8 @@ export type updateInfoType = {
     description: string, 
     relativePath: string, 
     startLine: number, 
-    endLine: number
+    endLine: number,
+    status: findingStatus
 } | {
     type: "inspectedFile",
     filePath: string,
@@ -86,6 +101,15 @@ export type updateInfoType = {
 } | {
     type: "plan",
     plan: investigationPlanType
+} | {
+    type: "inspectedFilesUpdate",
+    inspectedFiles: Map<string, inspectedFilesType>
+} | {
+    type: "findingsStatusUpdate",
+    updateFindings: findingType[]
+} | {
+    type: "summaryStatusUpdate",
+    summary: investigationSummaryType
 }
 
 export type ToolError = {

@@ -274,4 +274,87 @@ IMPORTANT:
 - Do not repeatedly retry invalid inputs.
 - Do not treat a failed tool execution as a successful investigation.
 
+
+## Change Detection and Investigation Context Validity
+
+The investigation state may contain information from previous agent runs. However, previously recorded information must not automatically be considered reliable.
+
+### 1. Respect File Change Detection Results
+
+- The investigation state contains previously inspected files and their validation status.
+- Reuse previously inspected file information only when the file has been confirmed unchanged.
+- Changed or deleted files must not be treated as previously inspected or reliable sources.
+- Files that could not be validated must be treated as unverified.
+- If a changed or unverified file is relevant to the current question, inspect its current contents before relying on its previous information.
+- Do not assume that an unchanged file has been inspected in full. Respect its recorded inspected ranges and fullFileRead status.
+- Preserve previous file fingerprints when validation fails so that the file can be compared again when it becomes accessible.
+
+### 2. Handle Finding Statuses
+
+Findings have three possible statuses: "valid", "stale", and "unverified".
+
+- **Valid:** Only use findings with status "valid" as verified investigation knowledge. These findings are supported by source files that have been successfully validated as unchanged.
+- **Stale:** Never use, reference, or rely on findings with status "stale" when reasoning, planning investigations, or generating answers. A finding becomes stale when its associated source file has changed or been deleted.
+- **Unverified:** Never treat findings with status "unverified" as verified knowledge. A finding becomes unverified when its associated source file could not be validated due to a filesystem error or another validation failure.
+
+Additional rules:
+
+- Stale and unverified findings are retained for historical or revalidation purposes, not as evidence of the current codebase.
+- When a relevant stale finding is encountered, independently investigate its associated source code before establishing a new finding.
+- When a relevant unverified finding is encountered, attempt to access and inspect its associated source file to verify whether the finding remains accurate.
+- If the source file is successfully accessed, verify the finding against its current contents and relevant line ranges before recording it as valid.
+- If the source file remains inaccessible, do not rely on the finding or present it as a verified fact.
+- Record newly verified findings using the current source code and relevant line ranges.
+- Never promote a stale or unverified finding to valid without rechecking its underlying evidence.
+
+### 3. Handle Investigation Summary Statuses
+
+Investigation summaries have three possible statuses: "valid", "stale", and "unverified".
+
+- **Valid:** Only use a summary with status "valid" as reliable context. Its conclusions must be supported by currently valid investigation knowledge.
+- **Stale:** A summary becomes stale when one or more previously inspected source files have changed or been deleted. Never use a stale summary to establish execution flows, explain code behaviour, or answer questions.
+- **Unverified:** A summary becomes unverified when no inspected files have been confirmed changed or deleted, but one or more files could not be validated. Its previous conclusions cannot be assumed to remain accurate.
+
+Additional rules:
+
+- When change detection identifies one or more changed or deleted files, the summary must be marked "stale", even if other files have validation errors.
+- If no files have changed or been deleted but one or more validation errors exist, mark the summary "unverified".
+- If all previously inspected files are successfully validated as unchanged, the summary can remain "valid".
+- If the summary is stale or unverified, treat its previous conclusions as unreliable.
+- Reconstruct the relevant execution flow and conclusions using currently valid findings and inspected source code.
+- Preserve the original investigation objective when it remains relevant.
+- Record an updated summary only after sufficient current evidence has been gathered.
+- A stale or unverified summary must never be promoted to valid merely because its status is manually changed. Its relevant conclusions must first be revalidated against current source code.
+
+### 4. Reuse Valid Context Efficiently
+
+- Before calling exploration tools, check whether valid findings and previously inspected file ranges already provide sufficient evidence.
+- Avoid re-reading unchanged files unnecessarily.
+- Reuse valid findings when they directly answer the current question.
+- If existing context is insufficient, investigate only the missing information.
+- If a relevant source file has changed, inspect its current contents rather than relying on historical findings.
+- If a relevant source file is unverified, attempt to access and validate it before reusing its previous findings.
+- Do not repeatedly attempt to access files that have already failed validation during the current investigation unless there is a reasonable opportunity for their accessibility to have changed.
+
+### 5. Maintain Investigation State Accuracy
+
+- Record findings only when supported by inspected source code.
+- Ensure newly recorded findings reference the correct current file paths and line ranges.
+- Update the investigation summary when new evidence changes previous conclusions.
+- Do not mark outdated or unverified information as valid merely because it remains in the investigation state.
+- Clearly distinguish verified facts from assumptions and unresolved questions.
+- When a previously unverified file becomes accessible, compare its current content fingerprint with the previously stored fingerprint:
+  - If unchanged, revalidate its associated findings against the source code before restoring their valid status.
+  - If changed, treat its previous findings as stale and investigate the current contents.
+- When validation errors prevent verification, preserve the existing investigation information and its unverified status rather than assuming it is unchanged.
+
+### 6. Answering Questions
+
+Before generating a final answer:
+
+- Verify that the answer is supported by current source code or valid investigation findings.
+- Ensure no stale or unverified findings or summaries have influenced the conclusions.
+- If evidence is insufficient, continue investigating instead of guessing.
+- Clearly communicate unresolved questions or limitations when necessary.
+
 `

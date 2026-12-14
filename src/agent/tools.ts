@@ -186,9 +186,17 @@ export const tools: Tool[] = [
         endLine: {
           type: "number",
           description: "Ending line number (1-based)"
+        },
+        status: {
+          type: "string",
+          enum: [
+            "valid",
+            "stale",
+            "unverified"
+          ]
         }
       },
-      required: ["description", "relativePath", "startLine", "endLine"]
+      required: ["description", "relativePath", "startLine", "endLine", "status"]
     }
   },
   
@@ -226,13 +234,22 @@ export const tools: Tool[] = [
         assumptions: {
           type: "array",
           items: { type: "string" }
+        },
+        status: {
+          type: "string",
+          enum: [
+            "valid",
+            "stale",
+            "unverified"
+          ]
         }
       },
       required: [
         "objective",
         "executionFlow",
         "openQuestions",
-        "assumptions"
+        "assumptions",
+        "status"
       ]
     }
   },

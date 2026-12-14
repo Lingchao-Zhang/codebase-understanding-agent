@@ -4,15 +4,16 @@ import path from "node:path"
 import { fileExists } from "../utils/utilsFunctions"
 
 // initialise a new investigationState
-export const initialiseInvestigationState = () => {
+export const initialiseInvestigationState = ():InvestigationStateType => {
     return {
-        inspectedFiles: new Map<string, {inspectedRanges: Array<{startLine: number, endLine: number}>, fullFileRead: boolean}>(),
+        inspectedFiles: new Map<string, {inspectedRanges: Array<{startLine: number, endLine: number}>, fullFileRead: boolean, fileFingerPrint: { mtimeMs: number, size: number, fileContentHash: string }}>(),
         inspectedQueries: new Set<string>(),
         findings: [],
-        investigationSummary: { objective: "", executionFlow: [], openQuestions: [], assumptions: [] },
+        investigationSummary: { objective: "", executionFlow: [], openQuestions: [], assumptions: [], status: "valid" },
         investigationPlan: null
     }
 }
+
 // save the investigationState as a JSON file
 export const saveInvestigationState = async (
     investigationState: InvestigationStateType, 
