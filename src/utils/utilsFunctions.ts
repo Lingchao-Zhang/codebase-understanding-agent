@@ -1,9 +1,23 @@
-import { LineRange } from "./utilTypes";
+import { LineRange, ToolError } from "./utilTypes";
+import fs from "node:fs/promises"
+import crypto from "node:crypto"; 
 
+export const createToolError = (
+    error: string,
+    message: string,
+    suggestion: string
+): ToolError => {
+    return {
+        success: false,
+        error,
+        message,
+        suggestion
+    };
+}
 
 export const mergeRanges = (
   ranges: LineRange[]
-): LineRange[] => {
+) => {
   // validate line ranges 
   for(const lineRange of ranges){
     if(!Number.isInteger(lineRange.startLine) || 
@@ -11,7 +25,11 @@ export const mergeRanges = (
     lineRange.startLine < 1 || 
     lineRange.endLine < lineRange.startLine
     ){
-      throw new Error(`invalid line range: (${lineRange.startLine}, ${lineRange.endLine})`)
+      return createToolError(
+        "INVALID_INSPECTED_RANGE",
+        `Invalid line range: (${lineRange.startLine}, ${lineRange.endLine}).`,
+        "Provide positive integer line numbers, ensuring the end line is greater than or equal to the start line."
+      )
     }
   }
   if (ranges.length === 0) {
@@ -49,4 +67,35 @@ export const mergeRanges = (
 
 export const createInspectedQueryKey = (query: string, relativePath?: string) => {
   return `${query}::${relativePath ?? "."}`
+}
+
+export const fileExists = async (filePath: string) => {
+  try{
+    await fs.access(filePath)
+    return true
+  } catch {
+    return false
+  }
+}
+
+export const generateProjectId = async (projectRoot: string) => {
+
+  // Generate a SHA-256 hash
+  return crypto
+    .createHash("sha256")
+    .update(projectRoot)
+    .digest("hex");
+}
+
+export const generateFileContentHash = async (fileAbsolutePath: string) => {
+  const fileContent = await fs.readFile(fileAbsolutePath)
+  const fileContentHash = crypto.createHash("sha256")
+                                .update(fileContent)
+                                .digest("hex")
+
+  return fileContentHash
+}
+
+export const calculateTimeDifferenceInDays = (start: number, end: number) =>{
+  return (end - start) / (1000 * 60 * 60 * 24)
 }

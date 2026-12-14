@@ -186,9 +186,17 @@ export const tools: Tool[] = [
         endLine: {
           type: "number",
           description: "Ending line number (1-based)"
+        },
+        status: {
+          type: "string",
+          enum: [
+            "valid",
+            "stale",
+            "unverified"
+          ]
         }
       },
-      required: ["description", "relativePath", "startLine", "endLine"]
+      required: ["description", "relativePath", "startLine", "endLine", "status"]
     }
   },
   
@@ -226,16 +234,82 @@ export const tools: Tool[] = [
         assumptions: {
           type: "array",
           items: { type: "string" }
+        },
+        status: {
+          type: "string",
+          enum: [
+            "valid",
+            "stale",
+            "unverified"
+          ]
         }
       },
       required: [
         "objective",
         "executionFlow",
         "openQuestions",
-        "assumptions"
+        "assumptions",
+        "status"
       ]
     }
-  }
+  },
+
+  {
+    name: "update_investigation_plan",
+    description: `
+      Create or update the current investigation plan.
+      Use this tool before beginning code exploration.
+      Update task statuses as the investigation progresses.
+    `,
+    input_schema: {
+      type: "object",
+      properties: {
+        objective: {
+          type: "string",
+          description: "The investigation plan's objective."
+        },
+        tasks: {
+          type: "array",
+          items: { 
+            type: "object",
+            properties: {
+              id: { type: "string" },
+              description: { type: "string" },
+              expectedEvidence: { type: "string" },
+              status: {
+                type: "string",
+                enum: [
+                  "pending",
+                  "in_progress",
+                  "completed",
+                  "blocked"
+                ]
+              }
+            },
+            required: [
+                "id",
+                "description",
+                "expectedEvidence",
+                "status"
+            ]
+          }
+        },
+        status: {
+          type: "string",
+          enum: [
+            "in_progress",
+            "completed"
+          ]
+        },
+        
+      },
+      required: [
+        "objective", 
+        "tasks", 
+        "status"
+      ]
+    }
+  },
 
   
 ];

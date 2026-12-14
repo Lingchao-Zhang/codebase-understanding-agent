@@ -1,7 +1,7 @@
 import fs from "node:fs/promises"
 import path from "node:path"
-import { InvestigationStateType, investigationSummaryType, updateInfoType } from "../utils/utilTypes"
-import { mergeRanges } from "../utils/utilsFunctions"
+import { findingStatus, investigationPlanStatus, InvestigationStateType, investigationTaskType, updateInfoType } from "../utils/utilTypes"
+import { createToolError, fileExists, mergeRanges } from "../utils/utilsFunctions"
 
 // define the type of file tree node
 type fileTreeNode = {
@@ -72,7 +72,12 @@ const projectPathResolver = (projectRoot: string, relativePath: string) => {
     
     // Path Check: ensure the path is still within the project root path
     if(fullPath !== projectRoot && !fullPath.startsWith(`${projectRoot}${path.sep}`)){
-        throw new Error("Path is outside the project root.")
+        return createToolError(
+            "PATH_OUTSIDE_PROJECT_ROOT",
+            "The requested path is outside the project root.",
+            "Use a relative path that points to a file or directory inside the project root."
+        )
+        // throw new Error("Path is outside the project root.")
     }
 
     return fullPath
@@ -87,15 +92,13 @@ export const fileToolsCreator = (projectRoot: string) => {
     // used to explore a specific directory in given depth
     const listFiles = async (relativePath=".", depth = 1) => {
         if(!Number.isInteger(depth) || depth < 1){
-            throw new Error("depth must be a positive integer!")
+            return createToolError(
+                    "INVALID_DEPTH", 
+                    "Depth must be a positive integer.", 
+                    "Provide a positive integer for the directory traversal depth, such as 2 or 3."
+                )
         }
-        const fullPath = projectPathResolver(projectRoot, relativePath)
 
-        const stat = await fs.stat(fullPath)
-        if (!stat.isDirectory()) {
-            throw new Error(`Not a directory: ${relativePath}`);
-        }
-        
         // a recursive function that read the directory based on depth
         const readDirectory = async (
             absoluteDirPath: string,
@@ -103,121 +106,171 @@ export const fileToolsCreator = (projectRoot: string) => {
             currentDepth: number
         ) => {
             // read all files and directories under the absoluteDirPath
-            const items = await fs.readdir(absoluteDirPath, { withFileTypes: true })
+            try {
+                const items = await fs.readdir(absoluteDirPath, { withFileTypes: true })
 
-            // sort the item lists first to make the output clear
-            items.sort((a,b) => {
-                // sort by type first: dirctories come before files
-                if(a.isDirectory() !== b.isDirectory()){
-                    return a.isDirectory() ? -1 : 1
-                }
-
-                // sort alphabetically 
-                return a.name.localeCompare(b.name)
-            })
-            
-            // record all item nodes under a directory
-            let readDirectoryResults: fileTreeNode[] = []
-
-            for(const item of items){
-                // skip the directories that includes huge unwanted files like node_modules
-                if(item.name === "node_modules" || item.name === "public" || item.name === ".git" || item.isSymbolicLink())
-                    continue 
-                // absolute path passed to recursive call
-                const absoluteItemPath = path.join(absoluteDirPath, item.name)
-                // relative path recorded in the node
-                const relativeItemPath = path.join(relativeDirPath, item.name)
-                if(item.isDirectory()){
-                    const directoryNode: fileTreeNode = {
-                        name: item.name,
-                        type: "directory",
-                        path: relativeItemPath
+                // sort the item lists first to make the output clear
+                items.sort((a,b) => {
+                    // sort by type first: dirctories come before files
+                    if(a.isDirectory() !== b.isDirectory()){
+                        return a.isDirectory() ? -1 : 1
                     }
-                    // if current depth doesn't reach the allowed depth limitation, continue exploring
-                    if(currentDepth < depth){
-                        directoryNode.children = await readDirectory(absoluteItemPath, relativeItemPath, currentDepth + 1)
+
+                    // sort alphabetically 
+                    return a.name.localeCompare(b.name)
+                })
+                
+                // record all item nodes under a directory
+                let readDirectoryResults: fileTreeNode[] = []
+
+                for(const item of items){
+                    // skip the directories that includes huge unwanted files like node_modules
+                    if(item.name === "node_modules" || item.name === "public" || item.name === ".git" || item.isSymbolicLink())
+                        continue 
+                    // absolute path passed to recursive call
+                    const absoluteItemPath = path.join(absoluteDirPath, item.name)
+                    // relative path recorded in the node
+                    const relativeItemPath = path.join(relativeDirPath, item.name)
+                    if(item.isDirectory()){
+                        const directoryNode: fileTreeNode = {
+                            name: item.name,
+                            type: "directory",
+                            path: relativeItemPath
+                        }
+                        // if current depth doesn't reach the allowed depth limitation, continue exploring
+                        if(currentDepth < depth){
+                            directoryNode.children = await readDirectory(absoluteItemPath, relativeItemPath, currentDepth + 1)
+                        }
+                        readDirectoryResults.push(directoryNode)
+                    } else if(item.isFile()){
+                        readDirectoryResults.push({
+                            name: item.name,
+                            type: "file",
+                            path: relativeItemPath
+                        })
                     }
-                    readDirectoryResults.push(directoryNode)
-                } else if(item.isFile()){
-                    readDirectoryResults.push({
-                        name: item.name,
-                        type: "file",
-                        path: relativeItemPath
-                    })
                 }
-            }
-            return readDirectoryResults
+                return readDirectoryResults
+
+            } catch (error) {
+                    if ((error as NodeJS.ErrnoException).code === "EACCES") {
+                            createToolError(
+                            "DIRECTORY_ACCESS_DENIED",
+                            `Access denied to directory: ${absoluteDirPath}`,
+                            "Please check the directory permissions."
+                        );
+                    }
+                }
         }
-        return await readDirectory(fullPath, relativePath === "." ? "" : relativePath, 0)      
+        
+        const fullPath = projectPathResolver(projectRoot, relativePath)
+        if(typeof fullPath === "string"){
+            const stat = await fs.stat(fullPath)
+            if (!stat.isDirectory()) {
+                return createToolError(
+                    "NOT_A_DIRECTORY",
+                    `The specified path is not a directory: ${relativePath}`,
+                    "Check whether the path points to a directory. If you intended to inspect a file, use the appropriate file-reading tool instead."
+                )
+            }
+            return await readDirectory(fullPath, relativePath === "." ? "" : relativePath, 0)  
+        }
+        
+        
+            
     }
 
     // can return either the whole file content(if necessary) or just line range 
     const readFile = async (relativePath: string, startLine?: number, endLine?: number) => {
         const fullPath = projectPathResolver(projectRoot, relativePath)
         
-        // Ensure only read file
-        const stat = await fs.stat(fullPath)
-        
-        if(!stat.isFile()){
-            throw new Error(`Not a file: ${fullPath}`)
-        }
+        if(typeof fullPath === "string"){
+            // handle deleted files: if the file doesn't exist, return a specific error message to LLMs
+            const isExisted = await fileExists(fullPath)
+            if(!isExisted){
+                return createToolError(
+                    "FILE_NOT_FOUND",
+                    `The specified file does not exist: ${relativePath}`,
+                    "Check whether the file path is correct and points to an existing file within the project."
+                )
+            }
 
-        // Avoid reading excessively large files into memory
-        if(stat.size > 5 * 1024 * 1024){
-            throw new Error("File is too large. Inspect a smaller section.")
-        }
+            // Ensure only read file
+            const stat = await fs.stat(fullPath)
+            
+            if(!stat.isFile()){
+                return createToolError(
+                    "INVALID_FILE_PATH",
+                    `The provided path is a directory, not a file: ${relativePath}`,
+                    "Use list_files to inspect this directory and identify the relevant file before calling read_file."
+                )
+            }
 
-        // read file -> split it into array -> read code and return lines range & other info
-        const fileContent = await fs.readFile(fullPath, "utf8")
+            // Avoid reading excessively large files into memory
+            if(stat.size > 5 * 1024 * 1024){
+                return createToolError(
+                    "OVERSIZED_FILE",
+                    `File: ${relativePath} is too large. Inspect a smaller section.`,
+                    "Please inspect a smaller file."
+                )
+            }
 
-        // split file content in a string array: [linecode1, linecode2, ...]
-        const fileContentArray = fileContent.split(/\r?\n/)
-        
-        // CaseA: no startLine and endLine provides 
-        if(startLine === undefined && endLine === undefined){
-            // caseA1: small file within limitation
-            if(fileContentArray.length <= MAX_READ_LINES && stat.size <= MAX_FILE_BYTES){
+            // read file -> split it into array -> read code and return lines range & other info
+            const fileContent = await fs.readFile(fullPath, "utf8")
 
-                // return file content directly
+            // split file content in a string array: [linecode1, linecode2, ...]
+            const fileContentArray = fileContent.split(/\r?\n/)
+            
+            // CaseA: no startLine and endLine provides 
+            if(startLine === undefined && endLine === undefined){
+                // caseA1: small file within limitation
+                if(fileContentArray.length <= MAX_READ_LINES && stat.size <= MAX_FILE_BYTES){
+
+                    // return file content directly
+                    return {
+                        relativePath,
+                        totalLines: fileContentArray.length,
+                        truncated: false,
+                        fileContent
+                    }
+                }
+
+                // caseA2: large file, provide feedback message to LLMs to let it specify start line and end line
                 return {
                     relativePath,
                     totalLines: fileContentArray.length,
-                    truncated: false,
-                    fileContent
+                    truncated: true,
+                    message: "File is too large, please specify startLine and endLine"
                 }
-            }
+            
+            } 
 
-            // caseA2: large file, provide feedback message to LLMs to let it specify start line and end line
-            return {
-                relativePath,
-                totalLines: fileContentArray.length,
-                truncated: true,
-                message: "File is too large, please specify startLine and endLine"
-            }
-           
-        } 
+            // Case B: startLine and endLine are provided 
+            else{
+                const start = Math.max(1, startLine ?? 1)
+                const end = Math.min(start + MAX_READ_LINES - 1, endLine ?? fileContent.length)
 
-        // Case B: startLine and endLine are provided 
-        else{
-            const start = Math.max(1, startLine ?? 1)
-            const end = Math.min(start + MAX_READ_LINES - 1, endLine ?? fileContent.length)
+                // verify the line range is valid
+                if(end < start){
+                    return createToolError(
+                        "INVALID_LINE_RANGE",
+                        "The end line must be greater than or equal to the start line.",
+                        "Check the requested line range and provide a valid start and end line."
+                    )
+                }
 
-            // verify the line range is valid
-            if(end < start){
-                throw new Error("Invalid line range")
-            }
-
-            const returnedFileLines = fileContentArray.slice(start - 1, end)
-                                                      .map((lineContent, index) => {
-                                                        return `${start + index} | ${lineContent}`
-                                                      }).join("\n")
-            return {
-                relativePath,
-                startLine: start,
-                endLine: end,
-                totalLines: fileContentArray.length,
-                fileContent: returnedFileLines,
-                truncated: start !== 1 || end !== fileContentArray.length
+                const returnedFileLines = fileContentArray.slice(start - 1, end)
+                                                        .map((lineContent, index) => {
+                                                            return `${start + index} | ${lineContent}`
+                                                        }).join("\n")
+                return {
+                    relativePath,
+                    startLine: start,
+                    endLine: end,
+                    totalLines: fileContentArray.length,
+                    fileContent: returnedFileLines,
+                    truncated: start !== 1 || end !== fileContentArray.length
+                }
             }
         }
     }
@@ -239,28 +292,6 @@ export const fileToolsCreator = (projectRoot: string) => {
         const actualMaxResult = Math.max(1, Math.min(maxResult, MAX_CODE_SNIPPET_RESULTS))
         const fullPath = projectPathResolver(projectRoot, relativePath)
 
-        // handle the issue: claude may pass a file path accidently
-        try {
-            const stats = await fs.stat(fullPath);
-
-            if (!stats.isDirectory()) {
-                return {
-                    success: false,
-                    error: `The provided path "${relativePath}" is a file, but searchFiles expects a directory.`,
-                    suggestion: "Provide the parent directory, or use read_file to inspect the file directly."
-                };
-            }
-        } catch (error: any) {
-            if (error.code === "ENOENT") {
-                return {
-                    success: false,
-                    error: `Directory not found: "${relativePath}".`
-                };
-            }
-
-            throw error;
-        }
-
         /*
          There will be directories and files under the given path.
          Use a recursive function to handle different conditions
@@ -270,64 +301,102 @@ export const fileToolsCreator = (projectRoot: string) => {
             if(totalMatchedNumber >= MAX_CODE_SNIPPET_RESULTS)
                 return
 
-            const items = await fs.readdir(directoryPath, { withFileTypes: true })
+            try {
+                 const items = await fs.readdir(directoryPath, { withFileTypes: true })
 
-            for(const item of items){
-                if(totalMatchedNumber >= MAX_CODE_SNIPPET_RESULTS)
-                    break
+                for(const item of items){
+                    if(totalMatchedNumber >= MAX_CODE_SNIPPET_RESULTS)
+                        break
 
-                const itemPath = path.join(directoryPath, item.name)
+                    const itemPath = path.join(directoryPath, item.name)
 
-                // if item is a directory
-                if(item.isDirectory()){
-                    // skip the directories that includes huge unwanted files like node_modules
-                    if(item.name === "node_modules" || item.name === "public" || item.name === ".git" || item.isSymbolicLink())
-                        continue
-                    await searchDirectory(itemPath)
-                } else{
-                    try{
-                        const fileContent = await fs.readFile(itemPath, "utf8")
+                    // if item is a directory
+                    if(item.isDirectory()){
+                        // skip the directories that includes huge unwanted files like node_modules
+                        if(item.name === "node_modules" || item.name === "public" || item.name === ".git" || item.isSymbolicLink())
+                            continue
+                        await searchDirectory(itemPath)
+                    } else{
+                        try{
+                            const fileContent = await fs.readFile(itemPath, "utf8")
 
-                        // split file content in a string array: [linecode1, linecode2, ...]
-                        const fileContentArray = fileContent.split(/\r?\n/)
-                        // check whether the file contains the content that user queried
-                        for (let i = 0; i < fileContentArray.length; i++){
-                            if(totalMatchedNumber >= MAX_CODE_SNIPPET_RESULTS)
-                                break
-                            
-                            const fileContentLine = fileContentArray[i]
-                            if(fileContentLine.includes(query)){
-                                if(matchCodeSnippets.length < actualMaxResult){
-                                    const relativePath = path.relative(projectRoot, itemPath)
-                                    const matchCodeSnippet = generateCodeSnippet(fileContentArray, i, contextLineNumber)
-                                    matchCodeSnippets.push({
-                                        relativePath,
-                                        lineNumber: i + 1,
-                                        snippet: matchCodeSnippet 
-                                    })
+                            // split file content in a string array: [linecode1, linecode2, ...]
+                            const fileContentArray = fileContent.split(/\r?\n/)
+                            // check whether the file contains the content that user queried
+                            for (let i = 0; i < fileContentArray.length; i++){
+                                if(totalMatchedNumber >= MAX_CODE_SNIPPET_RESULTS)
+                                    break
+                                
+                                const fileContentLine = fileContentArray[i]
+                                if(fileContentLine.includes(query)){
+                                    if(matchCodeSnippets.length < actualMaxResult){
+                                        const relativePath = path.relative(projectRoot, itemPath)
+                                        const matchCodeSnippet = generateCodeSnippet(fileContentArray, i, contextLineNumber)
+                                        matchCodeSnippets.push({
+                                            relativePath,
+                                            lineNumber: i + 1,
+                                            snippet: matchCodeSnippet 
+                                        })
+                                    }
+                                    totalMatchedNumber++
                                 }
-                                totalMatchedNumber++
                             }
+                        } catch {
+                            // ignore binary or unreadable files
                         }
-                    } catch {
-                        // ignore binary or unreadable files
                     }
                 }
+
+                } catch (error) {
+                    if ((error as NodeJS.ErrnoException).code === "EACCES") {
+                            createToolError(
+                            "DIRECTORY_ACCESS_DENIED",
+                            `Access denied to directory: ${directoryPath}`,
+                            "Please check the directory permissions."
+                        );
+                    }
+                }
+           
+        }
+
+        // handle the issue: claude may pass a file path accidently
+        try {
+            if(typeof fullPath === "string"){
+                const stats = await fs.stat(fullPath);
+    
+                if (!stats.isDirectory()) {
+                    return createToolError(
+                        "NOT_A_DIRECTORY",
+                        `The provided path "${relativePath}" is a file, but searchFiles expects a directory.`,
+                        "Provide the parent directory, or use read_file to inspect the file directly."
+                    )
+                   
+                }
+                
+                await searchDirectory(fullPath)
+
+                // totalMatchedNumber will give the model information whether the returned match code snippets are all results or just partial due to max result limitation
+                // Compared to return all results: reduce the amount of data sent back to Claude(save token)
+                // Compared to only return results within limitation: give enough info to model whether the returned matches are all or just partial.
+                return {
+                    totalMatchedNumber,
+                    returnMatchedNumber: matchCodeSnippets.length,
+                    truncated: totalMatchedNumber > matchCodeSnippets.length,
+                    matches: matchCodeSnippets
+                }
+            }
+        } catch (error: any) {
+            if (error.code === "ENOENT") {
+                return createToolError(
+                    "DIRECTORY_IS_NOT_FOUND",
+                    `Directory not found: "${relativePath}".`,
+                    "Please choose another directory relative path to inspect."
+                )
             }
 
-            
+            throw error;
         }
-        await searchDirectory(fullPath)
 
-        // totalMatchedNumber will give the model information whether the returned match code snippets are all results or just partial due to max result limitation
-        // Compared to return all results: reduce the amount of data sent back to Claude(save token)
-        // Compared to only return results within limitation: give enough info to model whether the returned matches are all or just partial.
-        return {
-            totalMatchedNumber,
-            returnMatchedNumber: matchCodeSnippets.length,
-            truncated: totalMatchedNumber > matchCodeSnippets.length,
-            matches: matchCodeSnippets
-        }
     }
 
     // allow agent to get the project structure in the depth it needs to find information to answer the question
@@ -353,21 +422,27 @@ export const updateInvestigationState = (investigationState: InvestigationStateT
             mergeRanges([...existingInspectedInfo.inspectedRanges, ...updateInfo.inspectedInfo.inspectedRanges])
             : 
             mergeRanges(updateInfo.inspectedInfo.inspectedRanges)
-            investigationState.inspectedFiles.set(updateInfo.filePath, {
-                inspectedRanges: mergedInspectedRanges, 
-                fullFileRead: existingInspectedInfo ? 
-                (existingInspectedInfo.fullFileRead || updateInfo.inspectedInfo.fullFileRead)
-                :
-                updateInfo.inspectedInfo.fullFileRead
-            })
-            break
+            if("error" in mergedInspectedRanges)
+                break
+            else {
+                investigationState.inspectedFiles.set(updateInfo.filePath, {
+                    inspectedRanges: mergedInspectedRanges, 
+                    fullFileRead: existingInspectedInfo ? 
+                    (existingInspectedInfo.fullFileRead || updateInfo.inspectedInfo.fullFileRead)
+                    :
+                    updateInfo.inspectedInfo.fullFileRead,
+                    fileFingerPrint: updateInfo.inspectedInfo.fileFingerPrint
+                })
+                break
+            }
 
         case "finding":
             investigationState.findings.push({
                 description: updateInfo.description, 
                 relativePath: updateInfo.relativePath, 
                 startLine: updateInfo.startLine, 
-                endLine: updateInfo.endLine
+                endLine: updateInfo.endLine,
+                status: updateInfo.status
             })
             break
 
@@ -378,22 +453,36 @@ export const updateInvestigationState = (investigationState: InvestigationStateT
         case "summary":
             investigationState.investigationSummary = updateInfo.summary
             break
+
+        case "plan":
+            investigationState.investigationPlan = updateInfo.plan
+            break
+
+        case "inspectedFilesUpdate":
+            investigationState.inspectedFiles = new Map(updateInfo.inspectedFiles)
+            break
+        case "findingsStatusUpdate":
+            investigationState.findings = updateInfo.updateFindings
+            break
+        case "summaryStatusUpdate":
+            investigationState.investigationSummary = updateInfo.summary
+            break
     }
-    console.log("[INVESTIGATION STATE]", {
-        inspectedFiles: Object.fromEntries(
-            [...investigationState.inspectedFiles.entries()].map(
-            ([path, data]) => [
-                path,
-                {
-                    inspectedRanges: data.inspectedRanges,
-                    fullFileRead: data.fullFileRead
-                }
-            ]
-            )
-        ),
-        inspectedQueries: [...investigationState.inspectedQueries],
-        findingsCount: investigationState.findings.length
-    });
+    // console.log("[INVESTIGATION STATE]", {
+    //     inspectedFiles: Object.fromEntries(
+    //         [...investigationState.inspectedFiles.entries()].map(
+    //         ([path, data]) => [
+    //             path,
+    //             {
+    //                 inspectedRanges: data.inspectedRanges,
+    //                 fullFileRead: data.fullFileRead
+    //             }
+    //         ]
+    //         )
+    //     ),
+    //     inspectedQueries: [...investigationState.inspectedQueries],
+    //     findingsCount: investigationState.findings.length
+    // });
 }
 
 export const recordFinding = (
@@ -401,7 +490,8 @@ export const recordFinding = (
     description: string,
     relativePath: string,
     startLine: number,
-    endLine: number
+    endLine: number,
+    status: findingStatus
 ) => {
 
     // finding info validation check
@@ -413,14 +503,19 @@ export const recordFinding = (
         startLine < 1 ||
         endLine < startLine
     ){
-        throw new Error("Invalid finding information.")
+        return createToolError(
+            "INVALID_FINDING_INFORMATION",
+            "The finding information is invalid. Description and relative path must not be empty. Line numbers must be positive integers, and the end line must not precede the start line.",
+            "Provide a non-empty description, a valid project-relative path, and a valid line range based on the inspected source code."
+        )
     }
     const findingUpdate: updateInfoType = {
                 type: "finding",
                 description,
                 relativePath,
                 startLine,
-                endLine
+                endLine,
+                status
             }
     updateInvestigationState(investigationState, findingUpdate)
     return {
@@ -435,17 +530,23 @@ export const recordSummary = (
     objective: string,
     executionFlow: string[],
     openQuestions: string[],
-    assumptions: string[]
+    assumptions: string[],
+    status: findingStatus
 ) => {
     const previousSummary = investigationState.investigationSummary
     // summary info validation check
     if(!objective.trim()){
-        throw new Error ("Invalid summary information.")
+        return createToolError(
+            "INVALID_SUMMARY_INFORMATION",
+            "The investigation summary objective cannot be empty.",
+            "Provide a concise objective describing what the investigation is trying to understand."
+        )
+        
     }
     // special case (reject explicitly useless updated summary): if executionFlow of the previous summary is not empty, 
     // but the executionFlow & openQuestions & assumptions of the update summary are all empty
     // reject the update 
-    if(investigationState.investigationSummary.executionFlow.length > 0 && (
+    if(previousSummary.executionFlow.length > 0 && (
         executionFlow.length === 0 && openQuestions.length === 0 && assumptions.length === 0
     )){
         return {
@@ -459,20 +560,53 @@ export const recordSummary = (
             objective,
             executionFlow,
             openQuestions,
-            assumptions 
+            assumptions,
+            status 
         }
     }
 
     updateInvestigationState(investigationState, investigationSummary)
 
-    console.log("[SUMMARY UPDATED]", {
-        previousSummary,
-        updatedSummary: investigationState.investigationSummary,
-    });
+    // console.log("[SUMMARY UPDATED]", {
+    //     previousSummary,
+    //     updatedSummary: investigationState.investigationSummary,
+    // });
     return {
         success: true,
         message: "Investigation summary recorded.",
         executionFlowCount: investigationState.investigationSummary.executionFlow.length,
         openQuestionsCount: investigationState.investigationSummary.openQuestions.length 
+    }
+}
+
+export const updateInvestigationPlan = (
+    investigationState: InvestigationStateType,
+    objective: string,
+    tasks: investigationTaskType[],
+    status: investigationPlanStatus
+) => {
+    if(!objective.trim()){
+        return createToolError(
+            "INVALID_INVESTIGATION_PLAN",
+            "The investigation plan objective cannot be empty.",
+            "Provide a clear investigation objective before creating or updating the plan."
+        )
+    }
+    
+    const investigationPlan: updateInfoType = {
+        type: "plan",
+        plan: {
+            objective,
+            tasks,
+            status
+        }
+    }
+
+    updateInvestigationState(investigationState, investigationPlan)
+
+    return {
+        success: true,
+        message: "Investigation plan updated",
+        tasksCount: investigationState.investigationPlan?.tasks.length
     }
 }
