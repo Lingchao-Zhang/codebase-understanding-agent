@@ -2,12 +2,12 @@ import { fileToolsCreator, recordFinding, recordSummary, updateInvestigationPlan
 import { createToolError } from "./utilsFunctions"
 import { InvestigationStateType } from "./utilTypes"
 
-export const executeTools = (projectRoot: string, investigationState: InvestigationStateType) => {
+export const executeTools = (projectRoot: string) => {
     // fileToolsCreator only needs to be executed once
     const { listFiles, readFile, searchFiles, getProjectStructure } = fileToolsCreator(projectRoot)
     
     // return a function: executeTool
-    return async (toolName: string, toolInput: any) => {
+    return async (investigationState: InvestigationStateType, toolName: string, toolInput: any) => {
         switch(toolName){
             case "list_files":
                 return listFiles(toolInput.relativePath)
