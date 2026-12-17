@@ -1,3 +1,4 @@
+import { MessageParam } from "@anthropic-ai/sdk/resources/messages"
 
 export type LineRange = {
   startLine: number;
@@ -117,4 +118,32 @@ export type ToolError = {
     error: string;
     message: string;
     suggestion: string;
+}
+
+export type executionStatusType = "running"
+  | "completed"
+  | "max_iterations"
+  | "incomplete";
+
+export type agentGraphStateType = {
+    // project info
+    projectRoot: string;
+
+    // user input
+    userQuestion: string;
+
+    // state info
+    hasPreviousState: boolean;
+    investigationState: InvestigationStateType;
+    claudeMessages: MessageParam[];
+    stateStoredPath: string;
+
+    // execution info
+    iterationCount: number;
+    maxIterations: number;
+    lastStopReason: string | null;
+    executionStatus: executionStatusType;
+
+    // answer
+    finalAnswer: string | null
 }
